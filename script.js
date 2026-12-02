@@ -308,6 +308,9 @@ function renderBookmarks() {
         <button class="card-star${bm.starred?' starred':''}" data-id="${bm.id}" aria-label="Favorite">
           <i data-lucide="star"></i>
         </button>
+        <button type="button" class="card-action-btn card-qr" data-url="${escHtml(bm.url)}" data-title="${escHtml(bm.title)}" title="Show QR code" aria-label="Show QR code" style="flex-shrink:0;padding:0;margin-left:-4px">
+          <i data-lucide="qr-code"></i>
+        </button>
       </div>
       ${bm.notes?`<p class="card-notes">${escHtml(bm.notes)}</p>`:''}
       <div class="card-footer">
@@ -328,6 +331,7 @@ function renderBookmarks() {
 
   lucide.createIcons();
 
+  container.querySelectorAll('.card-qr').forEach(b => b.addEventListener('click', () => showBookmarkQR(b)));
   container.querySelectorAll('.card-star').forEach(b => b.addEventListener('click', ()=>toggleStar(b.dataset.id)));
   container.querySelectorAll('.edit-btn').forEach(b => b.addEventListener('click', ()=>openEditModal(b.dataset.id)));
   container.querySelectorAll('.delete-btn').forEach(b => b.addEventListener('click', ()=>openDeleteModal(b.dataset.id)));
@@ -790,3 +794,66 @@ document.addEventListener('DOMContentLoaded', () => {
   // Start app
   init();
 });
+
+
+/* Generate QR codes locally in the browser, without sending bookmark URLs to a QR API. */
+let bookmarkQRLibrary;
+function loadBookmarkQRLibrary() {
+  if (window.QRCode) return Promise.resolve();
+  if (!bookmarkQRLibrary) {
+    bookmarkQRLibrary = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+      script.onload = () => window.QRCode ? resolve() : reject(new Error('QR library unavailable'));
+      script.onerror = () => { script.remove(); reject(new Error('QR library unavailable')); };
+      document.head.appendChild(script);
+    }).catch(error => { bookmarkQRLibrary = null; throw error; });
+  }
+  return bookmarkQRLibrary;
+}
+
+async function showBookmarkQR(button) {
+  const url = button.dataset.url;
+  if (!url) return;
+  const dialog = document.createElement('dialog');
+  dialog.setAttribute('aria-label', 'Bookmark QR code');
+  dialog.style.cssText = 'position:fixed;inset:0;margin:auto;width: min(360px, calc(100% - 32px));max-height:90vh;overflow:auto;padding:24px;border:1px solid var(--border);border-radius:16px;background:var(--bg-surface, #fff);color:var(--text-primary, #222);box-shadow:0 0 0 100vmax rgba(0,0,0,.48);text-align:center;box-sizing:border-box';
+  const heading = document.createElement('h3');
+  heading.textContent = button.dataset.title || 'Bookmark QR code';
+  heading.style.cssText = 'margin:0 0 8px;overflow-wrap:anywhere';
+  const hint = document.createElement('p');
+  hint.textContent = 'Scan with your phone camera';
+  hint.style.cssText = 'margin:0 0 16px;font-size:14px;color:var(--text-muted)';
+  const code = document.createElement('div');
+  code.style.cssText = 'background:#fff;color:#222;padding:16px;border-radius:8px;width:max-content;max-width:100%;margin:0 auto;box-sizing:border-box';
+  code.textContent = 'Generating QR code…';
+  const label = document.createElement('p');
+  label.textContent = url;
+  label.style.cssText = 'font-size:12px;overflow-wrap:anywhere;margin:16px 0';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'btn btn-primary';
+  close.textContent = 'Close';
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => { dialog.remove(); if(button.isConnected) button.focus(); });
+  dialog.addEventListener('click', e => {
+    if(e.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if(e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) dialog.close();
+  });
+  dialog.append(heading, hint, code, label, close);
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  try {
+    await loadBookmarkQRLibrary();
+    if (!dialog.isConnected) return;
+    code.textContent = '';
+    const size = Math.max(120, Math.min(240, dialog.clientWidth - 80));
+    new window.QRCode(code, {text:url,width:size,height:size,colorDark:'#000000',colorLight:'#ffffff',correctLevel:window.QRCode.CorrectLevel.M});
+    const image = code.querySelector('img');
+    if(image) image.alt = 'QR code for ' + (button.dataset.title || 'bookmark');
+  } catch(error) {
+    code.textContent = 'Unable to generate QR code. Check your connection or try a shorter URL.';
+    code.style.width = '100%';
+  }
+}
