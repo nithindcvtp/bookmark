@@ -363,16 +363,52 @@ function setView(view) {
 /* ════════════════════════════════════════════════════════════
    CRUD
 ════════════════════════════════════════════════════════════ */
+// Normalize web URLs without treating ordinary bookmark titles as domains.
+function normalizeBookmarkURL(value) {
+  const raw = value.trim();
+  if (!raw || /\s/.test(raw)) return null;
+  let candidate = raw;
+  if (!/^https?:\/\//i.test(raw)) {
+    const host = raw.split(/[/?#]/)[0];
+    const looksLikeHost = /^(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]+)|(?:\d{1,3}\.){3}\d{1,3}|localhost|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i.test(host);
+    if (!looksLikeHost) return null;
+    candidate = 'https://' + raw;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch { return null; }
+}
+
+function suggestBookmarkTitle(url) {
+  return new URL(url).hostname.replace(/^www\./i, '');
+}
+
 async function saveBookmark() {
   const id    = document.getElementById('edit-id').value;
-  const title = document.getElementById('bm-title').value.trim();
-  const url   = document.getElementById('bm-url').value.trim();
+  const titleInput = document.getElementById('bm-title');
+  const urlInput = document.getElementById('bm-url');
+  let title = titleInput.value.trim();
+  let url = normalizeBookmarkURL(urlInput.value);
   const cat   = document.getElementById('bm-category').value;
   const notes = document.getElementById('bm-notes').value.trim();
 
-  if (!title) { toast('Title is required.','error'); return; }
-  if (!url)   { toast('URL is required.','error'); return; }
-  try { new URL(url); } catch { toast('Enter a valid URL (include https://).','error'); return; }
+  // Recover a link pasted into Title and a label typed into URL.
+  const titleURL = normalizeBookmarkURL(title);
+  const rawURL = urlInput.value.trim();
+  if (!url && titleURL && !/^(?:[a-z][a-z0-9+.-]*:\/\/|https?:)/i.test(rawURL)) {
+    title = rawURL;
+    url = titleURL;
+  }
+  if (!url) {
+    toast(rawURL ? 'Enter a valid website URL, e.g. example.com.' : 'Website URL is required.','error');
+    urlInput.focus();
+    return;
+  }
+  if (!title) title = suggestBookmarkTitle(url);
+  titleInput.value = title;
+  urlInput.value = url;
 
   if (id) {
     const idx = state.bookmarks.findIndex(b=>b.id===id);
@@ -448,18 +484,20 @@ function closeAllModals() {
 function openAddModal() {
   document.getElementById('edit-id').value='';
   document.getElementById('bm-title').value='';
+  document.getElementById('bm-title').placeholder='e.g. GitHub (optional)';
   document.getElementById('bm-url').value='';
   document.getElementById('bm-notes').value='';
   document.getElementById('modal-title').textContent='Add Bookmark';
   populateCategorySelect();
   openModal('bookmark-modal');
-  setTimeout(()=>document.getElementById('bm-title').focus(),50);
+  setTimeout(()=>document.getElementById('bm-url').focus(),50);
 }
 function openEditModal(id) {
   const bm = state.bookmarks.find(b=>b.id===id);
   if (!bm) return;
   document.getElementById('edit-id').value=bm.id;
   document.getElementById('bm-title').value=bm.title;
+  document.getElementById('bm-title').placeholder='e.g. GitHub (optional)';
   document.getElementById('bm-url').value=bm.url;
   document.getElementById('bm-notes').value=bm.notes||'';
   document.getElementById('modal-title').textContent='Edit Bookmark';
@@ -783,6 +821,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown', e=>{
     if ((e.ctrlKey||e.metaKey)&&e.key==='k') { e.preventDefault(); document.getElementById('global-search').focus(); }
     if (e.key==='Escape') { closeAllModals(); sidebar.classList.remove('open'); }
+  });
+
+  // Show the suggested title without overwriting a manually entered title.
+  document.getElementById('bm-url').addEventListener('input', e=>{
+    const normalized = normalizeBookmarkURL(e.target.value);
+    document.getElementById('bm-title').placeholder = normalized ? suggestBookmarkTitle(normalized) : 'e.g. GitHub (optional)';
   });
 
   // Enter key in modals
